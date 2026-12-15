@@ -18,7 +18,7 @@ const CORS = {
 };
 
 // Bumpataan jokaisella BEM-E-korjauskierroksella - /version-reitti (item 4).
-const PROXY_VERSION = "0.9.9-syke-ekotila";
+const PROXY_VERSION = "1.0.0-kaytanto";
 
 const DEFAULT_BBOX = "26.00,62.40,27.50,63.50"; // Rautalammin reitti pilottialue
 
@@ -1791,16 +1791,58 @@ async function handleCombined(url, env) {
   });
 }
 
+// ── Käyttökäytäntö (ACI-Geno tieto/PROXYKAYTANTO.md), 15.12.2026 ──
+// Origin rajattu (ilman Originia: <img>, työtila, Actions sallitaan), IP-raja READ_LIMIT 30 / 60 s, vain GET,
+// /health. Datareittien onnistuneet vastaukset välimuistiin 6 h (Workers Cache, wrangler [cache]), jotta
+// sivun lataus ei kuluta Sentinel Hubin kiintiötä joka kerta (sääntö 1, osittain).
+const ALLOWED_ORIGINS_DEFAULT = "https://aethercontinuity.org,https://www.aethercontinuity.org,https://aethercontinuity.github.io";
+const VALIMUISTI_S = 21600;
+const EI_VALIMUISTIA = new Set(["", "/status", "/version", "/health"]);
+
+export function corsFor(request, env) {
+  const h = { "Access-Control-Allow-Methods": "GET, OPTIONS", "Access-Control-Allow-Headers": "Content-Type", Vary: "Origin" };
+  const origin = request.headers.get("Origin");
+  if (!origin) return h;
+  const sallitut = (env.ALLOWED_ORIGINS || ALLOWED_ORIGINS_DEFAULT).split(",").map((x) => x.trim()).filter(Boolean);
+  if (!sallitut.includes(origin)) return null;
+  h["Access-Control-Allow-Origin"] = origin;
+  return h;
+}
+
+function kayttoon(res, cors, path) {
+  const h = new Headers(res.headers);
+  h.delete("Access-Control-Allow-Origin");
+  for (const [k, v] of Object.entries(cors)) h.set(k, v);
+  if (res.status === 200 && !EI_VALIMUISTIA.has(path) && !h.has("Cache-Control")) h.set("Cache-Control", `public, max-age=${VALIMUISTI_S}`);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
+    const cors = corsFor(request, env);
+    if (cors === null) return new Response(JSON.stringify({ error: "origin not allowed" }), { status: 403, headers: { "Content-Type": "application/json", Vary: "Origin" } });
+    if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+    const path = new URL(request.url).pathname.replace(/\/$/, "");
+    if (request.method !== "GET") return kayttoon(json({ error: "Method not allowed" }, 405), cors, path);
+    if (path === "/health") {
+      return kayttoon(json({ name: "aci-corine-proxy", version: PROXY_VERSION, rajoitin: !!env.READ_LIMIT, valimuisti_s: VALIMUISTI_S,
+        avaimet: !!(env.COPERNICUS_CLIENT_ID && env.COPERNICUS_CLIENT_SECRET) }), cors, path);
+    }
+    if (env.READ_LIMIT) {
+      const { success } = await env.READ_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") || "tuntematon" });
+      if (!success) {
+        const r = kayttoon(json({ error: "liikaa pyyntöjä", retry_after_s: 60 }, 429), cors, path);
+        r.headers.set("Retry-After", "60");
+        return r;
+      }
+    }
+    return kayttoon(await kasittele(request, env), cors, path);
+  }
+};
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, { headers: CORS });
-    }
-    if (request.method !== "GET") {
-      return json({ error: "Method not allowed" }, 405);
-    }
+async function kasittele(request, env) {
+  {
+    const url = new URL(request.url);
 
     const path = url.pathname.replace(/\/$/, "");
 
@@ -1840,4 +1882,4 @@ export default {
       return json({ error: e.message }, 500);
     }
   }
-};
+}

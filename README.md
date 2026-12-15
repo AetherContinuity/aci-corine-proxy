@@ -35,3 +35,10 @@ Client Credentials -tyyppinen OAuth-asiakas luodaan Sentinel Hub -dashboardissa
 
 - BEM Monitor: https://aethercontinuity.org/tools/BEM-monitor.html
 - TN-015: https://aethercontinuity.org/supplements/tn-015-biodiversity-endurance-monitor.html
+
+## Käyttökäytäntö (15.12.2026, v1.0.0-kaytanto)
+
+ACI-Geno `tieto/PROXYKAYTANTO.md`: selaimen Origin rajattu ACI:n sivuihin (pyynnöt ilman Originia, kuten `<img>`,
+työtila ja Actions, sallitaan), IP-raja 30 / 60 s (`READ_LIMIT`), vain GET, `/health`. Datareittien onnistuneet
+vastaukset välimuistiin 6 h (`[cache] enabled`), jotta sivun lataus ei kuluta Sentinel Hubin kiintiötä joka kerta.
+Testi: `npx wrangler deploy --dry-run --outdir /tmp/corine-build && node test/kaytanto.test.mjs /tmp/corine-build/index.js`.
